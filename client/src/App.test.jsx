@@ -203,7 +203,7 @@ test('related terms navigate to their definition and references open safely', as
   const link = await screen.findByRole('link', { name: /API documentation/ });
   expect(link.getAttribute('target')).toBe('_blank');
   expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-  expect(screen.queryByText('AI-generated definition')).toBeNull();
+  expect(screen.getByText('AI-generated definition')).toBeTruthy();
   await userEvent.click(screen.getByRole('link', { name: second.name }));
   await screen.findByRole('heading', { name: second.name });
   expect(screen.getByText('No related terms yet.')).toBeTruthy();
@@ -323,4 +323,77 @@ test('autocomplete pages results and reuses a previously loaded page', async () 
   await user.click(screen.getByRole('button', { name: 'Previous page' }));
   await screen.findByRole('option', { name: /Match 0/ });
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('missing terms can be generated with AI and display the AI-generated label', async () => {
+  const generated = {
+    _id: 'k8s',
+    name: 'Kubernetes',
+    aliases: ['K8s'],
+    definition: 'An open-source container orchestration system.',
+    origin: 'ai-generated',
+    relatedTerms: [],
+    references: [],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options) => {
+      if (url === '/api/terms/generate' && options?.method === 'POST') {
+        return { ok: true, status: 201, json: async () => ({ term: generated, created: true }) };
+      }
+      if (url === '/api/terms/k8s') {
+        return { ok: true, json: async () => ({ term: generated }) };
+      }
+      return { ok: true, json: async () => ({ terms: [] }) };
+    }),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(screen.getByRole('combobox'), 'kubernetes{Enter}');
+  await screen.findByText('No matching terms.');
+  await user.click(screen.getByRole('button', { name: 'Generate definition with AI' }));
+  await screen.findByRole('heading', { name: 'Kubernetes' });
+  expect(screen.getByText('AI-generated definition')).toBeTruthy();
+  expect(window.location.hash).toBe('#/terms/k8s');
+});
+
+test('AI generation shows unrelated-term rejections without retry and allows retrying service errors', async () => {
+  let attempt = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url) => {
+      if (url === '/api/terms/generate') {
+        attempt++;
+        if (attempt === 1) {
+          return {
+            ok: false,
+            status: 422,
+            json: async () => ({
+              error: 'That does not appear to be a computer science or technology term.',
+            }),
+          };
+        }
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({
+            error: 'AI definition generation is temporarily unavailable. Please try again.',
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ terms: [] }) };
+    }),
+  );
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(screen.getByRole('combobox'), 'banana{Enter}');
+  await user.click(await screen.findByRole('button', { name: 'Generate definition with AI' }));
+  await screen.findByText('That does not appear to be a computer science or technology term.');
+  expect(screen.queryByRole('button', { name: 'Generate definition with AI' })).toBeNull();
+
+  await user.clear(screen.getByRole('combobox'));
+  await user.type(screen.getByRole('combobox'), 'kubernetes{Enter}');
+  await user.click(await screen.findByRole('button', { name: 'Generate definition with AI' }));
+  await screen.findByText('AI definition generation is temporarily unavailable. Please try again.');
+  expect(screen.getByRole('button', { name: 'Generate definition with AI' })).toBeTruthy();
 });

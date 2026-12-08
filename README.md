@@ -16,6 +16,9 @@ Create `.env` in the project root with your Atlas connection string:
 MONGODB_URI=mongodb+srv://USERNAME:PASSWORD@YOUR_CLUSTER.mongodb.net/
 MONGODB_DB=buzzword_techtionary
 PORT=3001
+OPENAI_API_KEY=sk-your-openai-api-key
+# Optional: defaults to gpt-4o-mini
+# OPENAI_MODEL=gpt-4o-mini
 ```
 
 Replace the placeholders with your Atlas credentials and cluster address.

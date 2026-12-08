@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { MongoClient } from 'mongodb';
 import { createApp } from '../app.js';
+import { InvalidTermError, OpenAIServiceError, createTermGenerator } from '../openai.js';
 import { createTermRepository, initializeTerms } from '../terms.js';
 
 let mongo, client, collection, server, base;
@@ -174,4 +175,123 @@ test('term details resolve related IDs and filter unsafe references', async () =
   const legacy = await (await fetch(`${base}/api/terms/${related._id}`)).json();
   assert.deepEqual(legacy.term.relatedTerms, []);
   assert.deepEqual(legacy.term.references, []);
+});
+
+test('POST /api/terms/generate saves new CS terms, avoids duplicates, and enforces validation', async () => {
+  let calls = 0;
+  const aiApp = createApp(createTermRepository(collection), {
+    rateLimit: { maxRequests: 3, windowMs: 60_000 },
+    async generateTerm(query) {
+      calls++;
+      if (query === 'banana') throw new InvalidTermError();
+      return {
+        name: 'Kubernetes',
+        aliases: ['K8s'],
+        definition: 'An open-source container orchestration system.',
+      };
+    },
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => aiApp.once('listening', resolve));
+  const aiBase = `http://127.0.0.1:${aiApp.address().port}`;
+  try {
+    // Rejects invalid input
+    const bad = await fetch(`${aiBase}/api/terms/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: '   ' }),
+    });
+    assert.equal(bad.status, 400);
+
+    // Returns existing term without calling OpenAI
+    const existing = await fetch(`${aiBase}/api/terms/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'api' }),
+    });
+    assert.equal(existing.status, 200);
+    assert.equal((await existing.json()).created, false);
+    assert.equal(calls, 0);
+
+    // Generates and saves a missing CS term
+    const created = await fetch(`${aiBase}/api/terms/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'k8s' }),
+    });
+    assert.equal(created.status, 201);
+    const createdBody = await created.json();
+    assert.equal(createdBody.created, true);
+    assert.equal(createdBody.term.name, 'Kubernetes');
+    assert.equal(createdBody.term.origin, 'ai-generated');
+    assert.deepEqual(createdBody.term.references, []);
+    assert.equal(calls, 1);
+
+    // Newly generated term is immediately searchable by prefix
+    const found = await (await fetch(`${aiBase}/api/terms?q=k8`)).json();
+    assert.equal(found.terms[0].name, 'Kubernetes');
+
+    // Rejects unrelated non-CS term
+    const unrelated = await fetch(`${aiBase}/api/terms/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'banana' }),
+    });
+    assert.equal(unrelated.status, 422);
+
+    // Enforces rate limit after maxRequests
+    const limited = await fetch(`${aiBase}/api/terms/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'k8s' }),
+    });
+    assert.equal(limited.status, 429);
+  } finally {
+    await new Promise((resolve) => aiApp.close(resolve));
+  }
+});
+
+test('createTermGenerator validates API key, OpenAI responses, and error cases', async () => {
+  const unconfigured = createTermGenerator({ apiKey: '' });
+  await assert.rejects(() => unconfigured('Docker'), OpenAIServiceError);
+
+  const validGen = createTermGenerator({
+    apiKey: 'test-key',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                isValidCsTerm: true,
+                name: 'Docker',
+                aliases: ['Docker Engine', 'docker'],
+                definition: 'A platform for packaging and running applications in containers.',
+              }),
+            },
+          },
+        ],
+      }),
+    }),
+  });
+  const result = await validGen('docker');
+  assert.equal(result.name, 'Docker');
+  assert.deepEqual(result.aliases, ['Docker Engine']);
+
+  const invalidGen = createTermGenerator({
+    apiKey: 'test-key',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({ isValidCsTerm: false }) } }],
+      }),
+    }),
+  });
+  await assert.rejects(() => invalidGen('pizza'), InvalidTermError);
+
+  const failingGen = createTermGenerator({
+    apiKey: 'test-key',
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+  });
+  await assert.rejects(() => failingGen('Docker'), OpenAIServiceError);
 });

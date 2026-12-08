@@ -673,3 +673,30 @@ input:focus-visible {
   cursor: default;
   opacity: 0.5;
 }
+.generate-action {
+  padding: 0 13px 10px;
+}
+.generate-button {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--primary);
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.generate-button:hover {
+  border-color: var(--focus);
+  background: var(--hover);
+}
+.origin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+}

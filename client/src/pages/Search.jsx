@@ -18,6 +18,29 @@ async function searchTerms(query, signal, page = 1) {
   return response.json();
 }
 
+async function generateTerm(query, signal) {
+  const response = await fetch('/api/terms/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({ query }),
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const error = new Error(
+      data?.error || 'AI definition generation is temporarily unavailable. Please try again.',
+    );
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
 export default function Search({ onChoose }) {
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState([]);
@@ -28,25 +51,30 @@ export default function Search({ onChoose }) {
   const cache = useRef(new Map());
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [canGenerate, setCanGenerate] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const generatingRef = useRef(false);
   const request = useRef(null);
   const revision = useRef(0);
   const input = useRef(null);
 
   useEffect(() => {
-    if (!query.trim() || !open || leaving) return;
+    if (!query.trim() || !open || leaving || generatingRef.current) return;
     const key = `${query.trim().toLowerCase()}:${page}`;
     const saved = cache.current.get(key);
     if (saved) {
       setSuggestions(saved.terms);
       setHasMore(saved.hasMore);
       setMessage(saved.terms.length ? '' : 'No matching terms.');
+      setCanGenerate(saved.terms.length === 0);
       setLoading(false);
       return;
     }
     const controller = new AbortController();
     const version = revision.current;
     setLoading(true);
+    setCanGenerate(false);
     const timer = setTimeout(
       async () => {
         setMessage('Searching…');
@@ -57,11 +85,13 @@ export default function Search({ onChoose }) {
             setSuggestions(data.terms);
             setHasMore(Boolean(data.hasMore));
             setMessage(data.terms.length ? '' : 'No matching terms.');
+            setCanGenerate(data.terms.length === 0);
             setLoading(false);
           }
         } catch (error) {
           if (!controller.signal.aborted && version === revision.current) {
             setMessage(error.message);
+            setCanGenerate(false);
             setLoading(false);
           }
         }
@@ -91,28 +121,64 @@ export default function Search({ onChoose }) {
     setPage(1);
     setHasMore(false);
     setLoading(false);
+    generatingRef.current = false;
+    setGenerating(false);
+    setCanGenerate(false);
     setSuggestions([]);
     setActive(0);
     setMessage('');
     setOpen(true);
   }
 
+  async function requestGenerate() {
+    if (!query.trim() || generating || leaving) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const version = ++revision.current;
+    setOpen(true);
+    generatingRef.current = true;
+    setGenerating(true);
+    setCanGenerate(false);
+    setMessage('Generating definition with AI…');
+    try {
+      const data = await generateTerm(query.trim(), controller.signal);
+      if (controller.signal.aborted || version !== revision.current) return;
+      cache.current.clear();
+      choose(data.term);
+    } catch (error) {
+      if (!controller.signal.aborted && version === revision.current) {
+        generatingRef.current = false;
+        setGenerating(false);
+        setMessage(error.message);
+        setCanGenerate(error.status !== 422);
+      }
+    }
+  }
+
   async function submit() {
-    if (!query.trim()) return;
+    if (!query.trim() || generating) return;
     if (suggestions.length) return choose(suggestions[active] || suggestions[0]);
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const version = ++revision.current;
     setOpen(true);
+    setCanGenerate(false);
     setMessage('Searching…');
     try {
       const data = await searchTerms(query.trim(), controller.signal, page);
       if (controller.signal.aborted || version !== revision.current) return;
       if (data.terms.length) choose(data.terms[0]);
-      else setMessage('No matching terms.');
+      else {
+        setMessage('No matching terms.');
+        setCanGenerate(true);
+      }
     } catch (error) {
-      if (!controller.signal.aborted && version === revision.current) setMessage(error.message);
+      if (!controller.signal.aborted && version === revision.current) {
+        setMessage(error.message);
+        setCanGenerate(false);
+      }
     }
   }
 
@@ -227,6 +293,18 @@ export default function Search({ onChoose }) {
                 </div>
               )}
               {message && <p role="status">{message}</p>}
+              {canGenerate && !generating && (
+                <div className="generate-action">
+                  <button
+                    type="button"
+                    className="generate-button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={requestGenerate}
+                  >
+                    Generate definition with AI
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

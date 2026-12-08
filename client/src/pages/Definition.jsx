@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FiArrowLeft, FiArrowUpRight, FiBookOpen, FiExternalLink, FiLink } from 'react-icons/fi';
+import {
+  FiArrowLeft,
+  FiArrowUpRight,
+  FiBookOpen,
+  FiCpu,
+  FiExternalLink,
+  FiLink,
+} from 'react-icons/fi';
 import Bookmark from '../components/Bookmark.jsx';
 
 export default function Definition({ id }) {
@@ -64,6 +71,11 @@ export default function Definition({ id }) {
             <h2 id="definition-heading">
               <FiBookOpen aria-hidden="true" /> Definition
             </h2>
+            {term.origin === 'ai-generated' && (
+              <p className="origin-badge">
+                <FiCpu aria-hidden="true" /> AI-generated definition
+              </p>
+            )}
             <p className="definition">{term.definition || 'No definition available yet.'}</p>
           </section>
           <section className="definition-section" aria-labelledby="related-heading">

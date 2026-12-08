@@ -2,6 +2,22 @@ import { ObjectId } from 'mongodb';
 
 export const normalize = (value) => value.trim().toLowerCase();
 
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Build deduplicated search prefixes for a term name and its aliases.
+ */
+export function buildSearchPrefixes(name, aliases = []) {
+  const prefixes = new Set();
+  for (const raw of [name, ...aliases]) {
+    const normalized = normalize(raw);
+    for (let i = 1; i <= normalized.length; i++) {
+      prefixes.add(normalized.slice(0, i));
+    }
+  }
+  return [...prefixes];
+}
+
 export async function initializeTerms(collection) {
   await collection.createIndex({ searchKey: 1 }, { unique: true });
   await collection.createIndex({ searchPrefixes: 1, searchKey: 1 });
@@ -70,6 +86,46 @@ export function createTermRepository(collection) {
         .skip(offset)
         .limit(limit)
         .toArray();
+    },
+    async findExact(query) {
+      const key = normalize(query);
+      if (!key) return null;
+      const match = await collection.findOne(
+        {
+          $or: [
+            { searchKey: key },
+            { aliases: { $regex: `^${escapeRegex(key)}$`, $options: 'i' } },
+          ],
+        },
+        { projection: { _id: 1 } },
+      );
+      return match ? this.findById(String(match._id)) : null;
+    },
+    async createGenerated({ name, aliases = [], definition }) {
+      const searchKey = normalize(name);
+      const searchPrefixes = buildSearchPrefixes(name, aliases);
+      const now = new Date();
+      try {
+        const result = await collection.insertOne({
+          name: name.trim(),
+          aliases,
+          definition: definition.trim(),
+          searchKey,
+          searchPrefixes,
+          relatedTerms: [],
+          references: [],
+          origin: 'ai-generated',
+          createdAt: now,
+          updatedAt: now,
+        });
+        return { term: await this.findById(String(result.insertedId)), created: true };
+      } catch (error) {
+        if (error?.code === 11000) {
+          const existing = await this.findExact(name);
+          if (existing) return { term: existing, created: false };
+        }
+        throw error;
+      }
     },
   };
 }
