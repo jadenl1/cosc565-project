@@ -13,6 +13,7 @@ export default function Bookmarks() {
   const [toastClosing, setToastClosing] = useState(false);
   const timer = useRef(null);
   const exitTimer = useRef(null);
+
   useEffect(
     () => () => {
       clearTimeout(timer.current);
@@ -20,6 +21,7 @@ export default function Bookmarks() {
     },
     [],
   );
+
   function dismissToast() {
     clearTimeout(timer.current);
     setToastClosing(true);
@@ -29,6 +31,7 @@ export default function Bookmarks() {
       setToastClosing(false);
     }, 200);
   }
+
   function remove(term) {
     try {
       const ids = readBookmarks();
@@ -47,6 +50,7 @@ export default function Bookmarks() {
       setRemoveError('Could not remove bookmark.');
     }
   }
+
   function undo() {
     try {
       const ids = readBookmarks();
@@ -59,7 +63,9 @@ export default function Bookmarks() {
       setRemoveError('Could not restore bookmark.');
     }
   }
+
   const heading = useRef(null);
+
   useEffect(() => {
     heading.current?.focus();
     const refresh = () => setRevision((value) => value + 1);
@@ -70,8 +76,10 @@ export default function Bookmarks() {
       window.removeEventListener('bookmarks-changed', refresh);
     };
   }, []);
+
   useEffect(() => {
     const controller = new AbortController();
+
     async function load() {
       try {
         const ids = readBookmarks();
@@ -116,14 +124,19 @@ export default function Bookmarks() {
         }
       }
     }
+
     load();
+
     return () => controller.abort();
   }, [revision]);
+
   const filtered = entries.filter((term) =>
     `${term.name} ${term.definition || ''}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
+
   const pageCount = Math.ceil(filtered.length / 10);
   const visible = filtered.slice((page - 1) * 10, page * 10);
+
   return (
     <section className="definition-page bookmarks-page">
       <a className="back-link" href="#/">
